@@ -15,6 +15,7 @@ import teacherRoutes from './server/routes/teachers.js';
 import studentImportRoutes from './server/routes/studentImport.js';
 import studentRoutes from './server/routes/students.js';
 import attendanceRoutes from './server/routes/attendance.js';
+import attendanceQrPublicRoutes from './server/routes/attendanceQrPublic.js';
 import examScheduleImportRoutes from './server/routes/examScheduleImport.js';
 import examinationsRoutes from './server/routes/examinations.js';
 import examImportRoutes from './server/routes/examImport.js';
@@ -80,6 +81,7 @@ async function startServer() {
   app.use('/api/students/import', studentImportRoutes);
   app.use('/api/students', studentRoutes);
   app.use('/api/attendance', attendanceRoutes);
+  app.use('/api/checkin', attendanceQrPublicRoutes);
   app.use('/api/examinations/import', examScheduleImportRoutes);
   app.use('/api/examinations', examinationsRoutes);
   app.use('/api/exams/import', examImportRoutes);

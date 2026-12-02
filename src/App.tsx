@@ -19,14 +19,42 @@ import { SettingsUsersPage } from './pages/SettingsUsersPage';
 import { StudentPortalPage } from './pages/StudentPortalPage';
 import { ParentPortalPage } from './pages/ParentPortalPage';
 import { AccountProfilePage } from './pages/AccountProfilePage';
+import { StudentCheckinPage } from './pages/StudentCheckinPage';
+
+function readCheckinParam(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const val = params.get('checkin')?.trim();
+    return val ? val : null;
+  } catch {
+    return null;
+  }
+}
 
 function MainApp() {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<NavTabId>('dashboard');
+  const [checkinToken, setCheckinToken] = useState<string | null>(() => readCheckinParam());
 
   useEffect(() => {
     setActiveTab('dashboard');
   }, [user?._id]);
+
+  if (checkinToken) {
+    return (
+      <StudentCheckinPage
+        tokenOrCode={checkinToken}
+        onExit={() => {
+          try {
+            window.history.replaceState({}, '', window.location.pathname);
+          } catch {
+            // ignore
+          }
+          setCheckinToken(null);
+        }}
+      />
+    );
+  }
 
   if (!user) {
     return <LoginPage />;
@@ -79,7 +107,7 @@ function MainApp() {
 
   return (
     <AppShell activeTab={activeTab} onSelectTab={setActiveTab}>
-      {activeTab === 'dashboard' && <DashboardPage />}
+      {activeTab === 'dashboard' && <DashboardPage onNavigate={setActiveTab} />}
       {activeTab === 'students' && <StudentsPage />}
       {activeTab === 'teachers' && user.role === 'admin' && <TeachersPage />}
       {activeTab === 'classes' && (user.role === 'admin' || user.role === 'teacher') && <ClassesPage />}

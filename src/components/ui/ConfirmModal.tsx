@@ -27,7 +27,7 @@ export function ConfirmModal({
       <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
         {message || tr('confirmDeleteMessage')}
       </p>
-      <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2.5">
+      <div className="mt-6 pt-4 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-end gap-2.5">
         <button
           type="button"
           onClick={onClose}
@@ -40,7 +40,7 @@ export function ConfirmModal({
           type="button"
           onClick={onConfirm}
           disabled={loading}
-          className="px-4 py-2 text-sm font-semibold rounded-xl bg-red-600 text-white hover:bg-red-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+          className="px-4 py-2 text-sm font-semibold rounded-xl bg-gradient-to-r from-rose-600 to-red-600 text-white hover:from-rose-700 hover:to-red-700 shadow-sm shadow-rose-500/25 disabled:opacity-60 transition-all whitespace-nowrap shrink-0"
         >
           {loading ? tr('loading') : confirmLabel || tr('yesDelete')}
         </button>

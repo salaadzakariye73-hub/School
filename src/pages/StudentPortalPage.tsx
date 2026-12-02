@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Html5Qrcode } from 'html5-qrcode';
 import {
   BookOpen,
   CalendarClock,
@@ -7,12 +8,15 @@ import {
   Wallet,
   Megaphone,
   Printer,
+  QrCode,
+  Camera,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { apiRequest } from '../utils/api';
 import { formatMoney } from '../utils/export';
 import { SchoolCrest } from '../components/ui/SchoolCrest';
 import { Modal } from '../components/ui/Modal';
+import { StudentCheckinPage } from './StudentCheckinPage';
 import type { FeePayment, StudentPortalOverview } from '../types';
 
 export type StudentPortalSection =
@@ -28,25 +32,95 @@ export function StudentPortalPage({ section }: { section: StudentPortalSection }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedReceipt, setSelectedReceipt] = useState<FeePayment | null>(null);
+  const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [scannedToken, setScannedToken] = useState<string | null>(null);
+  const [manualShortCode, setManualShortCode] = useState('');
+  const [camActive, setCamActive] = useState(false);
+  const [camError, setCamError] = useState<string | null>(null);
+  const camRef = useRef<Html5Qrcode | null>(null);
 
-  useEffect(() => {
-    let active = true;
+  const loadOverview = useCallback(() => {
     setLoading(true);
     setError(null);
     apiRequest<StudentPortalOverview>('/api/student-portal/overview')
-      .then((res) => {
-        if (active) setData(res);
-      })
-      .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Failed to load student portal.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      .then((res) => setData(res))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load student portal.'))
+      .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
+
+  const stopStudentCam = useCallback(async () => {
+    const inst = camRef.current;
+    camRef.current = null;
+    setCamActive(false);
+    if (inst) {
+      try {
+        if (inst.isScanning) await inst.stop();
+      } catch {
+        // ignore
+      }
+      try {
+        inst.clear();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const extractTokenFromQrText = (raw: string): string => {
+    const trimmed = raw.trim();
+    try {
+      const url = new URL(trimmed);
+      const token = url.searchParams.get('checkin');
+      if (token) return token;
+    } catch {
+      // Not a URL, might be raw token or shortCode
+    }
+    return trimmed;
+  };
+
+  const startStudentCam = async () => {
+    if (camActive) return;
+    setCamError(null);
+    try {
+      const scanner = new Html5Qrcode('student-portal-qr-reader');
+      camRef.current = scanner;
+      await scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 210, height: 210 }, aspectRatio: 1.0 },
+        (decodedText) => {
+          const token = extractTokenFromQrText(decodedText);
+          if (token) {
+            void stopStudentCam();
+            setScannedToken(token);
+          }
+        },
+        () => undefined
+      );
+      setCamActive(true);
+    } catch (err) {
+      camRef.current = null;
+      setCamActive(false);
+      setCamError(err instanceof Error ? err.message : tr('cameraPermissionError'));
+    }
+  };
+
+  const closeScanModal = () => {
+    void stopStudentCam();
+    setScanModalOpen(false);
+    setScannedToken(null);
+    setManualShortCode('');
+    setCamError(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      void stopStudentCam();
+    };
+  }, [stopStudentCam]);
 
   if (loading) {
     return (
@@ -83,9 +157,121 @@ export function StudentPortalPage({ section }: { section: StudentPortalSection }
       ? classroom.classTeacherId
       : null;
 
+  const scanModalElement = (
+    <Modal
+      open={scanModalOpen}
+      onClose={closeScanModal}
+      title={lang === 'so' ? 'Sawir QR Code-ka Fasalka' : 'Scan Classroom Attendance QR'}
+      maxWidthClass="max-w-lg"
+    >
+      {scannedToken ? (
+        <StudentCheckinPage
+          embedded
+          tokenOrCode={scannedToken}
+          onCheckedInSuccess={() => {
+            loadOverview();
+          }}
+        />
+      ) : (
+        <div className="space-y-4">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                {lang === 'so'
+                  ? 'Ku sawir QR code-ka shaashadda macallinka:'
+                  : "Scan the QR code on the teacher's screen:"}
+              </span>
+              {!camActive && (
+                <button
+                  type="button"
+                  onClick={() => void startStudentCam()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 text-white text-xs font-semibold"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{tr('startCameraBtn')}</span>
+                </button>
+              )}
+            </div>
+
+            {camError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+                {camError}
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/50 p-3 min-h-[180px] flex flex-col items-center justify-center">
+              <div id="student-portal-qr-reader" className="w-full max-w-[260px]" />
+              {!camActive && (
+                <div className="text-center text-xs text-slate-500 py-4">
+                  <QrCode className="w-8 h-8 mx-auto mb-2 text-indigo-500" />
+                  {lang === 'so'
+                    ? 'Guji "Fur Kamaradda" si aad u scan-gareyso QR-ka.'
+                    : 'Click "Start Camera" to scan the screen QR.'}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (manualShortCode.trim()) {
+                void stopStudentCam();
+                setScannedToken(manualShortCode.trim());
+              }
+            }}
+            className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2"
+          >
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+              {lang === 'so'
+                ? 'Ama geli Koodhka Gaaban ee Shaashadda (tusaale: K7M9P2):'
+                : 'Or enter the 6-character Session Code from the screen:'}
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={manualShortCode}
+                onChange={(e) => setManualShortCode(e.target.value.toUpperCase())}
+                placeholder="K7M9P2"
+                className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono uppercase"
+              />
+              <button
+                type="submit"
+                disabled={!manualShortCode.trim()}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {lang === 'so' ? 'Fur' : 'Open'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </Modal>
+  );
+
   if (section === 'dashboard') {
     return (
       <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 glass-card rounded-2xl p-4">
+          <div>
+            <div className="font-display font-bold text-sm text-slate-900 dark:text-white">
+              {lang === 'so' ? 'Xaadirinta QR-ka Fasalka' : 'Classroom QR Check-in'}
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              {lang === 'so'
+                ? 'Scan-garee QR-ka uu macallinku shaashadda ka daaray si aad isku xaadiriso'
+                : 'Scan the QR displayed on your teacher screen to mark attendance'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setScanModalOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-xs sm:text-sm font-semibold shadow-md shadow-indigo-500/25"
+          >
+            <QrCode className="w-4 h-4" />
+            <span>{lang === 'so' ? 'Scan QR-ka Fasalka' : 'Scan Class QR'}</span>
+          </button>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex items-start justify-between gap-3">
             <div>
@@ -272,6 +458,7 @@ export function StudentPortalPage({ section }: { section: StudentPortalSection }
             </div>
           </div>
         )}
+        {scanModalElement}
       </div>
     );
   }
@@ -369,6 +556,16 @@ export function StudentPortalPage({ section }: { section: StudentPortalSection }
   if (section === 'myAttendance') {
     return (
       <div className="space-y-4">
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setScanModalOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-xs sm:text-sm font-semibold shadow-md shadow-indigo-500/25"
+          >
+            <QrCode className="w-4 h-4" />
+            <span>{lang === 'so' ? 'Scan QR-ka Fasalka' : 'Scan Class QR'}</span>
+          </button>
+        </div>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
             <div className="text-xs text-slate-500">{tr('present')}</div>
@@ -438,6 +635,7 @@ export function StudentPortalPage({ section }: { section: StudentPortalSection }
             </table>
           </div>
         </div>
+        {scanModalElement}
       </div>
     );
   }

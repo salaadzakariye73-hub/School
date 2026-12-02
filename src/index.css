@@ -17,6 +17,13 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    background-color: #f6eff9;
+    color: #0f172a;
+  }
+
+  .dark body {
+    background-color: #090d1f;
+    color: #f1f5f9;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -34,7 +41,7 @@
   input,
   textarea {
     transition-property: color, background-color, border-color, box-shadow, opacity, transform;
-    transition-duration: 150ms;
+    transition-duration: 160ms;
     transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
   }
 
@@ -42,8 +49,8 @@
   select:focus-visible,
   textarea:focus-visible,
   button:focus-visible {
-    outline: 2px solid rgba(37, 99, 235, 0.45);
-    outline-offset: 1px;
+    outline: 2px solid rgba(99, 102, 241, 0.55);
+    outline-offset: 2px;
   }
 }
 
@@ -51,10 +58,66 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Atmospheric Luminous Ambient Canvas (Light & Dark) */
+.app-ambient-bg {
+  background:
+    radial-gradient(circle at 8% 12%, rgba(254, 205, 178, 0.72) 0%, transparent 44%),
+    radial-gradient(circle at 88% 14%, rgba(186, 214, 255, 0.78) 0%, transparent 46%),
+    radial-gradient(circle at 75% 84%, rgba(221, 214, 254, 0.72) 0%, transparent 48%),
+    radial-gradient(circle at 18% 82%, rgba(253, 213, 232, 0.58) 0%, transparent 45%),
+    linear-gradient(135deg, #fdf3ee 0%, #eef2ff 52%, #e6eeff 100%);
+}
+
+.dark .app-ambient-bg {
+  background:
+    radial-gradient(circle at 10% 10%, rgba(99, 102, 241, 0.24) 0%, transparent 42%),
+    radial-gradient(circle at 88% 15%, rgba(56, 189, 248, 0.16) 0%, transparent 42%),
+    radial-gradient(circle at 72% 88%, rgba(168, 85, 247, 0.18) 0%, transparent 45%),
+    linear-gradient(135deg, #070b19 0%, #0d132b 52%, #111834 100%);
+}
+
+/* Frosted 3D Glass Surfaces */
+.glass-shell {
+  background: rgba(255, 255, 255, 0.64);
+  backdrop-filter: blur(26px);
+  -webkit-backdrop-filter: blur(26px);
+  border: 1px solid rgba(255, 255, 255, 0.84);
+  box-shadow:
+    0 24px 64px -18px rgba(79, 70, 229, 0.16),
+    0 8px 24px -8px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.dark .glass-shell {
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow:
+    0 28px 70px -18px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    0 12px 32px -12px rgba(79, 70, 229, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.dark .glass-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow:
+    0 14px 36px -14px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
 @keyframes saasFadeIn {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(5px);
   }
   to {
     opacity: 1;
@@ -63,7 +126,7 @@
 }
 
 .saas-fade-in {
-  animation: saasFadeIn 170ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: saasFadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Subtle custom scrollbars for tables and sidebar */
@@ -77,16 +140,16 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.4);
+  background: rgba(129, 140, 248, 0.38);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.65);
+  background: rgba(99, 102, 241, 0.62);
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background: rgba(71, 85, 105, 0.55);
+  background: rgba(99, 102, 241, 0.42);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -104,9 +167,14 @@
     margin: 14mm;
   }
 
-  body {
+  body,
+  .app-ambient-bg,
+  .glass-shell,
+  .glass-card {
     background: #ffffff !important;
     color: #0f172a !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
   }
 
   .no-print {

@@ -1,5 +1,7 @@
+import crypto from 'crypto';
 import { Router } from 'express';
 import { Attendance, type AttendanceStatus } from '../models/Attendance.js';
+import { AttendanceQrSession } from '../models/AttendanceQrSession.js';
 import { Student } from '../models/Student.js';
 import { Classroom } from '../models/Classroom.js';
 import { requireDb } from '../db.js';
@@ -631,6 +633,226 @@ router.get('/report', async (req: AuthRequest, res) => {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to generate attendance report.';
+    res.status(500).json({ error: message });
+  }
+});
+
+function generateShortCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  const bytes = crypto.randomBytes(6);
+  for (let i = 0; i < 6; i++) {
+    code += alphabet[bytes[i] % alphabet.length];
+  }
+  return code;
+}
+
+async function formatQrSessionPayload(session: {
+  _id: unknown;
+  token: string;
+  shortCode: string;
+  classId: unknown;
+  date: string;
+  statusToMark: 'Present' | 'Late';
+  active: boolean;
+  expiresAt: Date | string;
+  createdByName: string;
+  checkins?: Array<{
+    studentId: unknown;
+    studentCode: string;
+    fullName: string;
+    checkedInAt: Date | string;
+  }>;
+}) {
+  const cls = session.classId as unknown as { _id?: unknown; name?: string } | null;
+  const classId = String(cls?._id || session.classId);
+  const className = cls?.name || '-';
+  const totalActiveStudents = await Student.countDocuments({ classId, status: 'Active' });
+
+  const checkins = (session.checkins || [])
+    .slice()
+    .sort((a, b) => new Date(b.checkedInAt).getTime() - new Date(a.checkedInAt).getTime())
+    .map((c) => ({
+      studentId: String(c.studentId),
+      studentCode: c.studentCode,
+      fullName: c.fullName,
+      checkedInAt: new Date(c.checkedInAt).toISOString(),
+    }));
+
+  return {
+    _id: String(session._id),
+    token: session.token,
+    shortCode: session.shortCode,
+    classId,
+    className,
+    date: session.date,
+    statusToMark: session.statusToMark,
+    active: Boolean(session.active && new Date(session.expiresAt).getTime() > Date.now()),
+    expiresAt: new Date(session.expiresAt).toISOString(),
+    createdByName: session.createdByName,
+    totalStudents: totalActiveStudents,
+    checkedInCount: checkins.length,
+    checkins,
+  };
+}
+
+router.post('/qr-session', async (req: AuthRequest, res) => {
+  try {
+    const classId = asString(req.body?.classId);
+    const date = asString(req.body?.date);
+    const statusToMark = req.body?.statusToMark === 'Late' ? 'Late' : 'Present';
+    const rawDuration = Number(req.body?.durationMinutes);
+    const durationMinutes =
+      Number.isFinite(rawDuration) && rawDuration >= 5 && rawDuration <= 360
+        ? Math.round(rawDuration)
+        : 60;
+
+    if (!isValidObjectId(classId) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({ error: 'Valid classId and date (YYYY-MM-DD) are required.' });
+      return;
+    }
+
+    const isTeacher = req.user?.role === 'teacher';
+    if (isTeacher) {
+      const assignedIds = await getTeacherAssignedClassIds(req.user!);
+      if (!assignedIds.includes(classId)) {
+        res.status(403).json({ error: 'You are not assigned to this class.' });
+        return;
+      }
+    }
+
+    const classroom = await Classroom.findById(classId).lean();
+    if (!classroom) {
+      res.status(404).json({ error: 'Class not found.' });
+      return;
+    }
+
+    const existingAttendance = await Attendance.findOne({ classId, date }).lean();
+    if (isTeacher && existingAttendance && isAttendanceLockedForTeacher(existingAttendance, String(req.user?._id))) {
+      res.status(403).json({
+        error: 'Attendance for this class and date has already been locked.',
+      });
+      return;
+    }
+
+    // Close any previous active sessions for this same class+date if status changes or forceNew is requested
+    const forceNew = Boolean(req.body?.forceNew);
+    const existingActive = await AttendanceQrSession.findOne({
+      classId,
+      date,
+      active: true,
+      expiresAt: { $gt: new Date() },
+    })
+      .populate('classId', 'name')
+      .lean();
+
+    if (existingActive && !forceNew && existingActive.statusToMark === statusToMark) {
+      res.json(await formatQrSessionPayload(existingActive));
+      return;
+    }
+
+    if (existingActive) {
+      await AttendanceQrSession.updateMany(
+        { classId, date, active: true },
+        { active: false }
+      );
+    }
+
+    const token = crypto.randomBytes(24).toString('hex');
+    const shortCode = generateShortCode();
+    const expiresAt = new Date(Date.now() + durationMinutes * 60 * 1000);
+
+    const created = await AttendanceQrSession.create({
+      token,
+      shortCode,
+      classId,
+      date,
+      statusToMark,
+      active: true,
+      expiresAt,
+      createdBy: req.user!._id,
+      createdByName: req.user!.name,
+      checkins: [],
+    });
+
+    const populated = await AttendanceQrSession.findById(created._id)
+      .populate('classId', 'name')
+      .lean();
+
+    res.status(201).json(await formatQrSessionPayload(populated!));
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to start QR attendance session.';
+    res.status(500).json({ error: message });
+  }
+});
+
+router.get('/qr-session', async (req: AuthRequest, res) => {
+  try {
+    const classId = asString(req.query?.classId);
+    const date = asString(req.query?.date);
+
+    if (!isValidObjectId(classId) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({ error: 'Valid classId and date (YYYY-MM-DD) are required.' });
+      return;
+    }
+
+    if (req.user?.role === 'teacher') {
+      const assignedIds = await getTeacherAssignedClassIds(req.user);
+      if (!assignedIds.includes(classId)) {
+        res.status(403).json({ error: 'You are not assigned to this class.' });
+        return;
+      }
+    }
+
+    const session = await AttendanceQrSession.findOne({
+      classId,
+      date,
+      active: true,
+      expiresAt: { $gt: new Date() },
+    })
+      .sort({ createdAt: -1 })
+      .populate('classId', 'name')
+      .lean();
+
+    if (!session) {
+      res.json({ session: null });
+      return;
+    }
+
+    res.json({ session: await formatQrSessionPayload(session) });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to load QR session.';
+    res.status(500).json({ error: message });
+  }
+});
+
+router.patch('/qr-session/:id/close', async (req: AuthRequest, res) => {
+  try {
+    const id = asString(req.params.id);
+    if (!isValidObjectId(id)) {
+      res.status(400).json({ error: 'Invalid session ID.' });
+      return;
+    }
+
+    const session = await AttendanceQrSession.findById(id);
+    if (!session) {
+      res.status(404).json({ error: 'QR session not found.' });
+      return;
+    }
+
+    if (req.user?.role === 'teacher') {
+      const assignedIds = await getTeacherAssignedClassIds(req.user);
+      if (!assignedIds.includes(String(session.classId))) {
+        res.status(403).json({ error: 'You are not assigned to this class.' });
+        return;
+      }
+    }
+
+    session.active = false;
+    await session.save();
+    res.json({ ok: true });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to close QR session.';
     res.status(500).json({ error: message });
   }
 });
