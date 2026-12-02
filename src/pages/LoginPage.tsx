@@ -367,7 +367,7 @@ export function LoginPage() {
                     type="text"
                     required
                     autoComplete="username"
-                    placeholder={selectedRole === 'student' ? 'STU-2026-001' : 'username or email'}
+                    placeholder={selectedRole === 'student' ? '01' : 'username or email'}
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-white/90 dark:border-slate-700 bg-white/85 dark:bg-slate-800/90 text-sm shadow-xs"

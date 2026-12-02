@@ -1126,7 +1126,7 @@ export function SettingsUsersPage() {
               </label>
               <input
                 type="text"
-                placeholder={userForm.role === 'student' ? 'STU-2026-001' : 'username'}
+                placeholder={userForm.role === 'student' ? '01' : 'username'}
                 value={userForm.username}
                 onChange={(e) => setUserForm({ ...userForm, username: e.target.value })}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"

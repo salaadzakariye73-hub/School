@@ -100,9 +100,27 @@ export function StudentsPage() {
   const openAddModal = () => {
     setEditingStudent(null);
     setFormError(null);
-    const nextNum = String(students.length + 1).padStart(3, '0');
+
+    // Compute local fallback from loaded list (01, 02, ..., 100, 1000++)
+    let maxNum = 0;
+    const usedIds = new Set<string>();
+    for (const st of students) {
+      const clean = String(st.studentId || '').trim();
+      usedIds.add(clean.toLowerCase());
+      const stripped = clean.replace(/^STU-\d{4}-/i, '');
+      if (/^\d+$/.test(stripped)) {
+        const n = Number.parseInt(stripped, 10);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    let nextSeq = maxNum + 1;
+    while (usedIds.has(String(nextSeq).padStart(2, '0').toLowerCase())) {
+      nextSeq += 1;
+    }
+    const optimisticId = String(nextSeq).padStart(2, '0');
+
     setForm({
-      studentId: `STU-${new Date().getFullYear()}-${nextNum}`,
+      studentId: optimisticId,
       fullName: '',
       gender: 'Male',
       dateOfBirth: '2012-01-01',
@@ -117,6 +135,19 @@ export function StudentsPage() {
       photoUrl: '',
     });
     setFormOpen(true);
+
+    // Sync exact next sequential ID across all classes/filters from server
+    apiRequest<{ nextStudentId: string }>('/api/students/next-id')
+      .then((res) => {
+        if (res.nextStudentId) {
+          setForm((prev) =>
+            prev.studentId === optimisticId ? { ...prev, studentId: res.nextStudentId } : prev
+          );
+        }
+      })
+      .catch(() => {
+        // Keep optimistic ID if network fails
+      });
   };
 
   const openEditModal = (stu: Student) => {
@@ -411,9 +442,10 @@ export function StudentsPage() {
               <input
                 type="text"
                 required
+                placeholder="01"
                 value={form.studentId}
                 onChange={(e) => setForm({ ...form, studentId: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono"
               />
             </div>
 

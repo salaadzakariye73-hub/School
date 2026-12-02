@@ -15,6 +15,10 @@ import {
   type AuthRequest,
 } from '../middleware/auth.js';
 import { asNumber, asString, escapeRegex, isValidObjectId } from '../utils/sanitize.js';
+import {
+  getNextSequentialStudentIdFromDb,
+  normalizeLegacyStudentIds,
+} from '../utils/studentIdHelper.js';
 
 const router = Router();
 router.use(requireDb, authenticateJWT, requireRoles('admin', 'teacher', 'accountant'));
@@ -23,6 +27,7 @@ const ALLOWED_STATUSES: StudentStatus[] = ['Active', 'Inactive', 'Graduated', 'T
 
 router.get('/', async (req: AuthRequest, res) => {
   try {
+    await normalizeLegacyStudentIds();
     const search = asString(req.query?.search);
     const classId = asString(req.query?.classId);
     const status = asString(req.query?.status);
@@ -65,6 +70,17 @@ router.get('/', async (req: AuthRequest, res) => {
     res.json(students);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to load students.';
+    res.status(500).json({ error: message });
+  }
+});
+
+router.get('/next-id', requireRoles('admin'), async (_req, res) => {
+  try {
+    await normalizeLegacyStudentIds();
+    const nextStudentId = await getNextSequentialStudentIdFromDb();
+    res.json({ nextStudentId });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to compute next student ID.';
     res.status(500).json({ error: message });
   }
 });
@@ -162,7 +178,8 @@ router.get('/:id', async (req: AuthRequest, res) => {
 
 router.post('/', requireRoles('admin'), async (req, res) => {
   try {
-    const studentId = asString(req.body?.studentId);
+    const rawStudentId = asString(req.body?.studentId);
+    const studentId = rawStudentId || (await getNextSequentialStudentIdFromDb());
     const fullName = asString(req.body?.fullName);
     const gender = req.body?.gender === 'Female' ? 'Female' : req.body?.gender === 'Male' ? 'Male' : null;
     const dateOfBirth = asString(req.body?.dateOfBirth);

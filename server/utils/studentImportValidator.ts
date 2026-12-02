@@ -1,5 +1,9 @@
 import type { StudentStatus } from '../models/Student.js';
 import { normalizeDateCell, type ParsedStudentInputRow } from './spreadsheet.js';
+import {
+  extractNumericStudentSequence,
+  formatSequentialStudentId,
+} from './studentIdHelper.js';
 
 export interface ClassroomLookup {
   _id: string;
@@ -94,17 +98,13 @@ export function validateStudentImportRows(options: {
   // Case-insensitive set of existing IDs
   const existingIdsLower = new Set<string>();
   let maxAutoSeq = 0;
-  const currentYear = new Date().getFullYear();
-  const autoIdPrefix = `STU-${currentYear}-`;
 
   for (const id of existingStudentIds) {
     const clean = id.trim();
     existingIdsLower.add(clean.toLowerCase());
-    if (clean.toUpperCase().startsWith(autoIdPrefix)) {
-      const suffix = Number(clean.slice(autoIdPrefix.length));
-      if (Number.isInteger(suffix) && suffix > maxAutoSeq) {
-        maxAutoSeq = suffix;
-      }
+    const num = extractNumericStudentSequence(clean);
+    if (num !== null && num > maxAutoSeq) {
+      maxAutoSeq = num;
     }
   }
 
@@ -115,11 +115,9 @@ export function validateStudentImportRows(options: {
   // Pre-scan explicit IDs so auto-generated IDs never collide with explicit ones in the same sheet
   for (const r of rows) {
     const cleanId = (r.studentId || '').trim();
-    if (cleanId.toUpperCase().startsWith(autoIdPrefix)) {
-      const suffix = Number(cleanId.slice(autoIdPrefix.length));
-      if (Number.isInteger(suffix) && suffix > maxAutoSeq) {
-        maxAutoSeq = suffix;
-      }
+    const num = extractNumericStudentSequence(cleanId);
+    if (num !== null && num > maxAutoSeq) {
+      maxAutoSeq = num;
     }
   }
 
@@ -147,8 +145,13 @@ export function validateStudentImportRows(options: {
 
     if (!studentId) {
       if (autoGenerateMissingId) {
-        maxAutoSeq += 1;
-        studentId = `${autoIdPrefix}${String(maxAutoSeq).padStart(3, '0')}`;
+        do {
+          maxAutoSeq += 1;
+          studentId = formatSequentialStudentId(maxAutoSeq);
+        } while (
+          existingIdsLower.has(studentId.toLowerCase()) ||
+          seenInBatch.has(studentId.toLowerCase())
+        );
         warnings.push(`Auto-generated admission number: ${studentId}`);
       } else {
         errors.push('Missing student admission number');

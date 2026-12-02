@@ -185,7 +185,7 @@ export async function buildStudentTemplateBuffer(
 
   const sampleRows = [
     [
-      `STU-${currentYear}-101`,
+      '01',
       'Amina Mohamed Hassan',
       'Female',
       cls1,
@@ -197,7 +197,7 @@ export async function buildStudentTemplateBuffer(
       'Active',
     ],
     [
-      `STU-${currentYear}-102`,
+      '02',
       'Abdirahman Warsame Farah',
       'Male',
       cls2,
@@ -209,7 +209,7 @@ export async function buildStudentTemplateBuffer(
       'Active',
     ],
     [
-      `STU-${currentYear}-103`,
+      '03',
       'Halima Abdi Jama',
       'Female',
       cls1,
@@ -258,8 +258,8 @@ export async function buildStudentTemplateBuffer(
   const instructions: Array<[string, string, string]> = [
     [
       'Student Admission Number',
-      'Unique ID per student (e.g. STU-2026-101). Must not duplicate existing records.',
-      'Aqoonsi gaar ah oo arday kasta leeyahay (tusaale: STU-2026-101). Waa inaanu soo noqnoqon.',
+      'Unique ID per student (e.g. 01, 02, 100, 1000). Must not duplicate existing records.',
+      'Aqoonsi gaar ah oo arday kasta leeyahay (tusaale: 01, 02, 100, 1000). Waa inaanu soo noqnoqon.',
     ],
     [
       'Student Full Name',

@@ -145,7 +145,7 @@ export async function buildExamResultsTemplateBuffer(options: {
       ? options.samples
       : [
           {
-            studentId: 'STU-2026-101',
+            studentId: '01',
             studentName: 'Amina Mohamed Hassan',
             className: 'Grade 8A',
             academicYear: '2026-2027',

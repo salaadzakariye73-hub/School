@@ -33,6 +33,7 @@ import academicYearRoutes from './server/routes/academicYears.js';
 import backupRoutes from './server/routes/backup.js';
 import smsReminderRoutes from './server/routes/smsReminders.js';
 import { startFeeReminderScheduler } from './server/services/feeReminderScheduler.js';
+import { normalizeLegacyStudentIds } from './server/utils/studentIdHelper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -145,7 +146,12 @@ async function startServer() {
   }
 
   if (isDbConfigured()) {
-    await connectDB();
+    const connected = await connectDB();
+    if (connected) {
+      await normalizeLegacyStudentIds().catch((err) => {
+        console.warn('Student ID normalization skipped:', err);
+      });
+    }
     startFeeReminderScheduler();
   }
 
