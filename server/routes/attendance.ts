@@ -9,7 +9,7 @@ import {
   requireRoles,
   type AuthRequest,
 } from '../middleware/auth.js';
-import { asString, isValidObjectId } from '../utils/sanitize.js';
+import { asString, escapeRegex, isValidObjectId } from '../utils/sanitize.js';
 
 const router = Router();
 router.use(requireDb, authenticateJWT, requireRoles('admin', 'teacher'));
@@ -205,6 +205,288 @@ router.patch('/unlock', requireRoles('admin'), async (req: AuthRequest, res) => 
     res.json({ ok: true, lockedForTeacher: false });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to unlock attendance.';
+    res.status(500).json({ error: message });
+  }
+});
+
+function parseScannedStudentCode(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 120) return '';
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { studentId?: unknown; id?: unknown };
+      if (typeof parsed.studentId === 'string' && parsed.studentId.trim()) {
+        return parsed.studentId.trim();
+      }
+      if (typeof parsed.id === 'string' && parsed.id.trim()) {
+        return parsed.id.trim();
+      }
+    } catch {
+      // Fall through to plain code handling
+    }
+  }
+  const prefixes = ['DUGSIGA-STU:', 'DUGSIGA:', 'STU:'];
+  const upper = trimmed.toUpperCase();
+  for (const p of prefixes) {
+    if (upper.startsWith(p) && p !== 'STU:') {
+      return trimmed.slice(p.length).trim();
+    }
+  }
+  return trimmed;
+}
+
+router.post('/scan', async (req: AuthRequest, res) => {
+  try {
+    const rawCode = asString(req.body?.code);
+    const date = asString(req.body?.date);
+    const filterClassId = asString(req.body?.classId);
+    const requestedStatus = asString(req.body?.status, 'Present') as AttendanceStatus;
+    const note = asString(req.body?.note, 'QR/Barcode Scan');
+
+    const code = parseScannedStudentCode(rawCode);
+    if (!code) {
+      res.status(400).json({ error: 'Valid Student ID or QR code is required.' });
+      return;
+    }
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({ error: 'Valid date (YYYY-MM-DD) is required.' });
+      return;
+    }
+
+    const scanStatus: AttendanceStatus = VALID_STATUSES.includes(requestedStatus)
+      ? requestedStatus
+      : 'Present';
+
+    if (filterClassId && !isValidObjectId(filterClassId)) {
+      res.status(400).json({ error: 'Invalid class filter ID.' });
+      return;
+    }
+
+    const queryFilter = isValidObjectId(code)
+      ? { $or: [{ _id: code }, { studentId: { $regex: `^${escapeRegex(code)}$`, $options: 'i' } }] }
+      : { studentId: { $regex: `^${escapeRegex(code)}$`, $options: 'i' } };
+
+    const student = await Student.findOne(queryFilter)
+      .populate('classId', 'name academicYear')
+      .lean();
+
+    if (!student) {
+      res.status(404).json({ error: `No student found matching ID "${code}".` });
+      return;
+    }
+
+    if (student.status !== 'Active') {
+      res.status(400).json({
+        error: `${student.fullName} (${student.studentId}) has status "${student.status}" and is not Active.`,
+      });
+      return;
+    }
+
+    const cls = student.classId as unknown as { _id?: unknown; name?: string } | null;
+    const studentClassId = String(cls?._id || student.classId || '');
+    const studentClassName = cls?.name || '-';
+
+    if (!isValidObjectId(studentClassId)) {
+      res.status(400).json({ error: 'Student is not assigned to a valid class.' });
+      return;
+    }
+
+    if (filterClassId && studentClassId !== filterClassId) {
+      res.status(400).json({
+        error: `${student.fullName} (${student.studentId}) belongs to "${studentClassName}", not the selected class filter.`,
+      });
+      return;
+    }
+
+    const isTeacher = req.user?.role === 'teacher';
+    if (isTeacher) {
+      const assignedIds = await getTeacherAssignedClassIds(req.user!);
+      if (!assignedIds.includes(studentClassId)) {
+        res.status(403).json({
+          error: `You are not assigned to ${studentClassName} (${student.fullName}).`,
+        });
+        return;
+      }
+    }
+
+    let doc = await Attendance.findOne({ classId: studentClassId, date });
+
+    if (isTeacher && doc && isAttendanceLockedForTeacher(doc, String(req.user?._id))) {
+      res.status(403).json({
+        error: `Attendance for ${studentClassName} on ${date} is already locked. Contact the School Admin.`,
+      });
+      return;
+    }
+
+    let alreadyMarked = false;
+
+    if (!doc) {
+      const classStudents = await Student.find({ classId: studentClassId, status: 'Active' })
+        .select('_id')
+        .lean();
+
+      const records = classStudents.map((s) => {
+        const isTarget = String(s._id) === String(student._id);
+        return {
+          studentId: s._id,
+          status: (isTarget ? scanStatus : 'Absent') as AttendanceStatus,
+          note: isTarget ? note.slice(0, 120) : '',
+        };
+      });
+
+      if (!records.some((r) => String(r.studentId) === String(student._id))) {
+        records.push({
+          studentId: student._id,
+          status: scanStatus,
+          note: note.slice(0, 120),
+        });
+      }
+
+      doc = await Attendance.create({
+        classId: studentClassId,
+        date,
+        records,
+        recordedBy: req.user?._id,
+        lockedForTeacher: false,
+        submittedAt: null,
+      });
+    } else {
+      const idx = doc.records.findIndex(
+        (r) => String(r.studentId) === String(student._id)
+      );
+
+      if (idx >= 0) {
+        if (doc.records[idx].status === scanStatus) {
+          alreadyMarked = true;
+        } else {
+          doc.records[idx].status = scanStatus;
+          doc.records[idx].note = note.slice(0, 120);
+          doc.recordedBy = req.user?._id as typeof doc.recordedBy;
+          await doc.save();
+        }
+      } else {
+        doc.records.push({
+          studentId: student._id,
+          status: scanStatus,
+          note: note.slice(0, 120),
+        });
+        doc.recordedBy = req.user?._id as typeof doc.recordedBy;
+        await doc.save();
+      }
+    }
+
+    const counts = { total: doc.records.length, present: 0, late: 0, absent: 0, excused: 0 };
+    for (const r of doc.records) {
+      if (r.status === 'Present') counts.present += 1;
+      else if (r.status === 'Late') counts.late += 1;
+      else if (r.status === 'Absent') counts.absent += 1;
+      else if (r.status === 'Excused') counts.excused += 1;
+    }
+
+    res.json({
+      ok: true,
+      alreadyMarked,
+      student: {
+        _id: String(student._id),
+        studentId: student.studentId,
+        fullName: student.fullName,
+        photoUrl: student.photoUrl || '',
+        classId: studentClassId,
+        className: studentClassName,
+      },
+      status: scanStatus,
+      date,
+      scannedAt: new Date().toISOString(),
+      classSummary: counts,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to process attendance scan.';
+    res.status(500).json({ error: message });
+  }
+});
+
+router.get('/scan-summary', async (req: AuthRequest, res) => {
+  try {
+    const date = asString(req.query?.date);
+    const classId = asString(req.query?.classId);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({ error: 'Valid date (YYYY-MM-DD) is required.' });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { date };
+    if (req.user?.role === 'teacher') {
+      const assignedIds = await getTeacherAssignedClassIds(req.user);
+      if (classId) {
+        if (!assignedIds.includes(classId)) {
+          res.status(403).json({ error: 'You are not assigned to this class.' });
+          return;
+        }
+        filter.classId = classId;
+      } else {
+        filter.classId = { $in: assignedIds };
+      }
+    } else if (classId && isValidObjectId(classId)) {
+      filter.classId = classId;
+    }
+
+    const docs = await Attendance.find(filter)
+      .populate('classId', 'name')
+      .lean();
+
+    const visibleDocs =
+      req.user?.role === 'teacher'
+        ? docs.filter((d) => !isAttendanceLockedForTeacher(d, String(req.user?._id)))
+        : docs;
+
+    let present = 0;
+    let late = 0;
+    let absent = 0;
+    let excused = 0;
+
+    const classProgress = visibleDocs.map((d) => {
+      const cls = d.classId as unknown as { _id?: unknown; name?: string } | null;
+      let cPresent = 0;
+      let cLate = 0;
+      let cAbsent = 0;
+      let cExcused = 0;
+      for (const r of d.records) {
+        if (r.status === 'Present') cPresent += 1;
+        else if (r.status === 'Late') cLate += 1;
+        else if (r.status === 'Absent') cAbsent += 1;
+        else if (r.status === 'Excused') cExcused += 1;
+      }
+      present += cPresent;
+      late += cLate;
+      absent += cAbsent;
+      excused += cExcused;
+
+      return {
+        classId: String(cls?._id || d.classId),
+        className: cls?.name || '-',
+        total: d.records.length,
+        present: cPresent,
+        late: cLate,
+        absent: cAbsent,
+        excused: cExcused,
+      };
+    });
+
+    res.json({
+      date,
+      totals: {
+        present,
+        late,
+        absent,
+        excused,
+        checkedIn: present + late,
+      },
+      classProgress,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to load scan summary.';
     res.status(500).json({ error: message });
   }
 });

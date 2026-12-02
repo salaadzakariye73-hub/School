@@ -30,6 +30,8 @@ import homeworkRoutes from './server/routes/homework.js';
 import expenseRoutes from './server/routes/expenses.js';
 import academicYearRoutes from './server/routes/academicYears.js';
 import backupRoutes from './server/routes/backup.js';
+import smsReminderRoutes from './server/routes/smsReminders.js';
+import { startFeeReminderScheduler } from './server/services/feeReminderScheduler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -93,6 +95,7 @@ async function startServer() {
   app.use('/api/expenses', expenseRoutes);
   app.use('/api/academic-years', academicYearRoutes);
   app.use('/api/backup', backupRoutes);
+  app.use('/api/sms-reminders', smsReminderRoutes);
 
   app.use('/api/*', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
@@ -141,6 +144,7 @@ async function startServer() {
 
   if (isDbConfigured()) {
     await connectDB();
+    startFeeReminderScheduler();
   }
 
   app.listen(config.port, '0.0.0.0', () => {

@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { FeePayment, type PaymentMethod } from '../models/FeePayment.js';
 import { Student } from '../models/Student.js';
+import { getOrCreateSmsSettings } from '../models/SmsAutomationSettings.js';
+import { diffCalendarDays, getUtcTodayYmd } from '../services/feeReminderService.js';
 import { requireDb } from '../db.js';
 import { authenticateJWT, requireRoles, type AuthRequest } from '../middleware/auth.js';
 import { asNumber, asString, isValidObjectId } from '../utils/sanitize.js';
@@ -20,7 +22,7 @@ router.get('/summary', async (req, res) => {
       studentFilter.classId = classId;
     }
 
-    const [students, paymentsAgg] = await Promise.all([
+    const [students, paymentsAgg, smsConfig] = await Promise.all([
       Student.find(studentFilter)
         .populate('classId', 'name tuitionFee academicYear')
         .sort({ fullName: 1 })
@@ -28,7 +30,10 @@ router.get('/summary', async (req, res) => {
       FeePayment.aggregate([
         { $group: { _id: '$studentId', paidAmount: { $sum: '$amount' }, lastPaymentDate: { $max: '$paymentDate' } } },
       ]),
+      getOrCreateSmsSettings(),
     ]);
+
+    const today = getUtcTodayYmd();
 
     const paidMap = new Map<string, { paidAmount: number; lastPaymentDate: string }>();
     for (const row of paymentsAgg) {
@@ -55,6 +60,25 @@ router.get('/summary', async (req, res) => {
         feeStatus = 'Partial';
       }
 
+      const effectiveDueDate =
+        student.feeDueDate && /^\d{4}-\d{2}-\d{2}$/.test(student.feeDueDate)
+          ? student.feeDueDate
+          : smsConfig.feeDueDate;
+
+      let dueState: 'paid' | 'upcoming' | 'due' | 'overdue' = 'paid';
+      let daysOverdue = 0;
+      if (remainingBalance > 0) {
+        const diff = diffCalendarDays(today, effectiveDueDate);
+        if (diff < 0) {
+          dueState = 'overdue';
+          daysOverdue = Math.abs(diff);
+        } else if (diff <= smsConfig.remindDaysBeforeDue) {
+          dueState = 'due';
+        } else {
+          dueState = 'upcoming';
+        }
+      }
+
       return {
         studentId: String(student._id),
         studentCode: student.studentId,
@@ -67,6 +91,9 @@ router.get('/summary', async (req, res) => {
         paidAmount: Math.round(paidAmount * 100) / 100,
         remainingBalance,
         feeStatus,
+        dueDate: effectiveDueDate,
+        dueState,
+        daysOverdue,
         lastPaymentDate: paymentInfo?.lastPaymentDate || null,
       };
     });
@@ -75,6 +102,10 @@ router.get('/summary', async (req, res) => {
       summaryRows = summaryRows.filter((r) => r.remainingBalance > 0);
     } else if (statusFilter === 'Paid') {
       summaryRows = summaryRows.filter((r) => r.remainingBalance === 0);
+    } else if (statusFilter === 'Overdue') {
+      summaryRows = summaryRows.filter((r) => r.dueState === 'overdue');
+    } else if (statusFilter === 'Due') {
+      summaryRows = summaryRows.filter((r) => r.dueState === 'due' || r.dueState === 'overdue');
     }
 
     const totals = summaryRows.reduce(

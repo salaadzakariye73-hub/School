@@ -150,6 +150,9 @@ export interface FeeSummaryRow {
   paidAmount: number;
   remainingBalance: number;
   feeStatus: 'Paid' | 'Partial' | 'Unpaid';
+  dueDate?: string;
+  dueState?: 'paid' | 'upcoming' | 'due' | 'overdue';
+  daysOverdue?: number;
   lastPaymentDate: string | null;
 }
 
@@ -678,5 +681,112 @@ export interface BulkExamTimetableImportCommitResponse {
   invalidCount: number;
   failedCount: number;
   rejectedRows: BulkExamTimetableImportRow[];
+}
+
+export type SmsProviderType = 'twilio' | 'africastalking' | 'webhook' | 'simulator';
+export type SmsDeliveryStatus = 'sent' | 'simulated' | 'failed' | 'skipped';
+export type FeeDueState = 'paid' | 'upcoming' | 'due' | 'overdue';
+
+export interface SmsAutomationConfig {
+  _id?: string;
+  enabled: boolean;
+  feeDueDate: string;
+  remindDaysBeforeDue: number;
+  repeatEveryDays: number;
+  runAtHour: number;
+  sendDueReminders: boolean;
+  sendOverdueReminders: boolean;
+  defaultLanguage: Language;
+  dueTemplateEn: string;
+  dueTemplateSo: string;
+  overdueTemplateEn: string;
+  overdueTemplateSo: string;
+  lastAutoRunAt?: string | null;
+  lastAutoRunSummary?: string;
+}
+
+export interface SmsProviderStatusInfo {
+  activeProvider: SmsProviderType;
+  configured: boolean;
+  senderLabel: string;
+}
+
+export interface FeeReminderCandidate {
+  studentId: string;
+  studentCode: string;
+  fullName: string;
+  className: string;
+  parentName: string;
+  parentPhoneRaw: string;
+  normalizedPhone: string;
+  phoneValid: boolean;
+  phoneError: string;
+  totalFee: number;
+  paidAmount: number;
+  remainingBalance: number;
+  dueDate: string;
+  dueState: FeeDueState;
+  daysUntilDue: number;
+  daysOverdue: number;
+  lastRemindedAt: string | null;
+  lastReminderStatus: string | null;
+  withinCooldown: boolean;
+  eligibleForAutoSms: boolean;
+  skipReason: string;
+  previewMessage: string;
+}
+
+export interface SmsReminderStatusResponse {
+  config: SmsAutomationConfig;
+  provider: SmsProviderStatusInfo;
+  evaluation: {
+    today: string;
+    currencyCode: string;
+    currencySymbol: string;
+    schoolName: string;
+    summary: {
+      totalWithBalance: number;
+      dueCount: number;
+      overdueCount: number;
+      upcomingCount: number;
+      eligibleForAutoCount: number;
+      cooldownSkippedCount: number;
+      invalidPhoneCount: number;
+    };
+    candidates: FeeReminderCandidate[];
+  };
+}
+
+export interface SmsNotificationLogItem {
+  _id: string;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  className: string;
+  parentName: string;
+  recipientPhone: string;
+  reminderType: 'due' | 'overdue' | 'manual';
+  dueDate: string;
+  balanceAmount: number;
+  currencyCode: string;
+  message: string;
+  language: Language;
+  triggerSource: 'auto_scheduler' | 'manual_batch' | 'manual_single';
+  provider: SmsProviderType;
+  providerMessageId: string;
+  status: SmsDeliveryStatus;
+  errorMessage: string;
+  triggeredByName: string;
+  sentAt: string;
+}
+
+export interface SmsLogsResponse {
+  logs: SmsNotificationLogItem[];
+  stats: {
+    sent30d: number;
+    simulated30d: number;
+    failed30d: number;
+    skipped30d: number;
+  };
 }
 

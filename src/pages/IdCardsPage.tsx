@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { apiRequest } from '../utils/api';
 import { SchoolCrest } from '../components/ui/SchoolCrest';
+import { StudentQrCode } from '../components/ui/StudentQrCode';
 import type { Classroom, Student, Teacher } from '../types';
 
 export function IdCardsPage() {
@@ -252,6 +253,8 @@ export function IdCardsPage() {
                             <span className="font-mono tabular-nums">{stu.parentPhone}</span>
                           </div>
                         </div>
+
+                        <StudentQrCode value={stu.studentId} size={68} />
                       </div>
                     </div>
                   );

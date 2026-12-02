@@ -23,6 +23,7 @@ export interface IStudent extends Document {
   admissionDate: string;
   status: StudentStatus;
   customFeeOverride?: number | null;
+  feeDueDate?: string;
   photoUrl?: string;
   promotionHistory: IPromotionRecord[];
   createdAt: Date;
@@ -58,6 +59,7 @@ const StudentSchema = new Schema<IStudent>(
       default: 'Active',
     },
     customFeeOverride: { type: Number, min: 0, default: null },
+    feeDueDate: { type: String, trim: true, default: '' },
     photoUrl: { type: String, default: '' },
     promotionHistory: { type: [PromotionRecordSchema], default: [] },
   },

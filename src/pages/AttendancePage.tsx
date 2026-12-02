@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Printer, Download, Lock, Unlock, ShieldAlert, X } from 'lucide-react';
+import { Check, Printer, Download, Lock, Unlock, ShieldAlert, X, QrCode } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { apiRequest } from '../utils/api';
 import { downloadCsv } from '../utils/export';
+import { ScanAttendanceTab } from '../components/attendance/ScanAttendanceTab';
 import type { AttendanceRow, AttendanceStatus, Classroom } from '../types';
 
 interface AttendanceReportData {
@@ -39,7 +40,7 @@ export function AttendancePage() {
   const isTeacher = user?.role === 'teacher';
   const isAdmin = user?.role === 'admin';
 
-  const [tab, setTab] = useState<'mark' | 'report'>('mark');
+  const [tab, setTab] = useState<'mark' | 'scan' | 'report'>('mark');
 
   const [classes, setClasses] = useState<Classroom[]>([]);
   const [selectedClass, setSelectedClass] = useState('');
@@ -233,7 +234,7 @@ export function AttendancePage() {
   return (
     <div className="space-y-4">
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 no-print">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 no-print">
         <button
           type="button"
           onClick={() => setTab('mark')}
@@ -244,6 +245,18 @@ export function AttendancePage() {
           }`}
         >
           {tr('markAttendanceTab')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('scan')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+            tab === 'scan'
+              ? 'bg-[#0F294A] text-white dark:bg-blue-600'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+          }`}
+        >
+          <QrCode className="w-4 h-4" />
+          <span>{tr('scanAttendanceTab')}</span>
         </button>
         <button
           type="button"
@@ -426,6 +439,8 @@ export function AttendancePage() {
           </div>
           )}
         </div>
+      ) : tab === 'scan' ? (
+        <ScanAttendanceTab classes={classes} />
       ) : (
         <div className="space-y-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col lg:flex-row lg:items-end justify-between gap-4 no-print">
