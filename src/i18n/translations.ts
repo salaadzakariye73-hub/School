@@ -85,6 +85,15 @@ export const translations = {
     loginIdentifierStudent: 'Student ID or Username',
     loginIdentifierParent: 'Parent Username or Email',
     signingIn: 'Signing in...',
+    teacherVerifyTitle: 'Verify Teacher Gmail',
+    teacherVerifySubtitle: 'We sent a 6-digit verification code via Resend to your Gmail address:',
+    verificationCodeLabel: '6-Digit Verification Code',
+    verifyAndSignInBtn: 'Verify & Sign In',
+    verifyingCode: 'Verifying...',
+    resendCodeBtn: 'Resend Code',
+    resendCodeSentMsg: 'A fresh verification code has been sent to your Gmail.',
+    backToSignInBtn: 'Back to Sign In',
+    codeExpiresHint: 'The code expires in 10 minutes. Check Spam/Promotions if not in Inbox.',
 
     // Announcements
     announcementsTitle: 'School Announcements',
@@ -683,6 +692,15 @@ export const translations = {
     loginIdentifierStudent: 'Aqoonsiga Ardayga ama Magaca Isticmaalaha',
     loginIdentifierParent: 'Magaca Waalidka ama Iimaylka',
     signingIn: 'Waa la soo galayaa...',
+    teacherVerifyTitle: 'Xaqiijinta Gmail-ka Macallinka',
+    teacherVerifySubtitle: 'Waxaan kood 6 lambar ah kuugu dirnay ciwaankaaga Gmail adigoo adeegsanaya Resend:',
+    verificationCodeLabel: 'Koodka Xaqiijinta (6 Lambar)',
+    verifyAndSignInBtn: 'Xaqiiji & Soo Gal',
+    verifyingCode: 'Waa la xaqiijinayaa...',
+    resendCodeBtn: 'Dib u Dir Koodka',
+    resendCodeSentMsg: 'Kood cusub ayaa mar kale laguu diray Gmail-kaaga.',
+    backToSignInBtn: 'Ku Noqo Soo Gelitaanka',
+    codeExpiresHint: 'Koodku wuxuu dhacayaa 10 daqiiqo kadib. Hubi Spam haddii aadan Inbox-ka ka arag.',
 
     // Announcements
     announcementsTitle: 'Ogeysiisyada Dugsiga',

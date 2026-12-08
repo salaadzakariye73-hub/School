@@ -1,15 +1,76 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
-import { User, type UserRole } from '../models/User.js';
+import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
+import { config } from '../config.js';
+import { User, type IUser, type UserRole } from '../models/User.js';
 import { Student } from '../models/Student.js';
 import { Teacher } from '../models/Teacher.js';
+import { TeacherEmailVerification } from '../models/TeacherEmailVerification.js';
 import { getOrCreateSettings } from '../models/SchoolSettings.js';
 import { connectDB, getLastDbError, isDbConfigured, isDbConnected, requireDb } from '../db.js';
 import { authenticateJWT, signToken, type AuthRequest } from '../middleware/auth.js';
 import { asOptionalString, asString, escapeRegex } from '../utils/sanitize.js';
+import {
+  isResendConfigured,
+  maskEmailAddress,
+  sendTeacherVerificationEmail,
+} from '../services/emailService.js';
 
 const router = Router();
 const VALID_ROLES: UserRole[] = ['admin', 'teacher', 'student', 'parent', 'accountant'];
+const TEACHER_VERIFY_PURPOSE = 'teacher_email_verify';
+const VERIFICATION_TTL_SECONDS = 600;
+const MAX_VERIFICATION_ATTEMPTS = 5;
+const RESEND_COOLDOWN_MS = 30_000;
+
+interface TeacherChallengePayload {
+  userId: string;
+  challengeId: string;
+  purpose: string;
+}
+
+function hashVerificationCode(challengeId: string, code: string): string {
+  return crypto
+    .createHmac('sha256', config.jwtSecret)
+    .update(`${challengeId}:${code}`)
+    .digest('hex');
+}
+
+function constantTimeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  const bufA = Buffer.from(a, 'hex');
+  const bufB = Buffer.from(b, 'hex');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function signTeacherChallengeToken(userId: string, challengeId: string): string {
+  return jwt.sign(
+    { userId, challengeId, purpose: TEACHER_VERIFY_PURPOSE },
+    config.jwtSecret,
+    { expiresIn: VERIFICATION_TTL_SECONDS }
+  );
+}
+
+async function resolveTeacherEmail(user: IUser): Promise<string | null> {
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const directEmail = (user.email || '').trim().toLowerCase();
+  if (directEmail && emailRegex.test(directEmail)) {
+    return directEmail;
+  }
+
+  if (user.teacherRef) {
+    const teacher = await Teacher.findById(user.teacherRef).select('email').lean();
+    const linkedEmail = (teacher?.email || '').trim().toLowerCase();
+    if (linkedEmail && emailRegex.test(linkedEmail)) {
+      return linkedEmail;
+    }
+  }
+
+  return null;
+}
 
 router.get('/status', async (_req, res) => {
   const configured = isDbConfigured();
@@ -158,6 +219,69 @@ router.post('/login', requireDb, async (req, res) => {
     }
 
     const settings = await getOrCreateSettings();
+
+    if (user.role === 'teacher') {
+      const targetEmail = await resolveTeacherEmail(user);
+      if (!targetEmail) {
+        res.status(400).json({
+          error:
+            'No Gmail/email address is registered on this teacher account. Ask the School Admin to add your email address first.',
+        });
+        return;
+      }
+
+      if (!isResendConfigured()) {
+        res.status(503).json({
+          error:
+            'Email verification service (Resend) is not configured on the server. Please set RESEND_API_KEY and RESEND_FROM_EMAIL.',
+        });
+        return;
+      }
+
+      await TeacherEmailVerification.deleteMany({ userId: user._id, used: false });
+
+      const challengeId = new mongoose.Types.ObjectId();
+      const code = String(crypto.randomInt(100000, 1000000));
+      const codeHash = hashVerificationCode(String(challengeId), code);
+      const expiresAt = new Date(Date.now() + VERIFICATION_TTL_SECONDS * 1000);
+
+      await TeacherEmailVerification.create({
+        _id: challengeId,
+        userId: user._id,
+        email: targetEmail,
+        codeHash,
+        attempts: 0,
+        lastSentAt: new Date(),
+        expiresAt,
+        used: false,
+      });
+
+      try {
+        await sendTeacherVerificationEmail({
+          toEmail: targetEmail,
+          teacherName: user.name,
+          schoolName: settings.schoolName || 'Dugsiga SMS',
+          code,
+          expiresMinutes: Math.round(VERIFICATION_TTL_SECONDS / 60),
+        });
+      } catch (emailErr: unknown) {
+        await TeacherEmailVerification.deleteOne({ _id: challengeId });
+        const emailMsg =
+          emailErr instanceof Error ? emailErr.message : 'Failed to deliver verification email.';
+        res.status(502).json({ error: emailMsg });
+        return;
+      }
+
+      const challengeToken = signTeacherChallengeToken(String(user._id), String(challengeId));
+      res.json({
+        requiresEmailVerification: true,
+        challengeToken,
+        maskedEmail: maskEmailAddress(targetEmail),
+        expiresInSeconds: VERIFICATION_TTL_SECONDS,
+      });
+      return;
+    }
+
     const token = signToken(user);
 
     res.json({
@@ -176,6 +300,179 @@ router.post('/login', requireDb, async (req, res) => {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Login failed.';
+    res.status(500).json({ error: message });
+  }
+});
+
+router.post('/verify-teacher-email', requireDb, async (req, res) => {
+  try {
+    const challengeToken = asString(req.body?.challengeToken);
+    const code = asString(req.body?.code).replace(/\s+/g, '');
+
+    if (!challengeToken || !/^\d{6}$/.test(code)) {
+      res.status(400).json({ error: 'Please enter a valid 6-digit verification code.' });
+      return;
+    }
+
+    let decoded: TeacherChallengePayload;
+    try {
+      decoded = jwt.verify(challengeToken, config.jwtSecret) as TeacherChallengePayload;
+    } catch {
+      res.status(401).json({ error: 'Verification session expired. Please sign in again.' });
+      return;
+    }
+
+    if (decoded.purpose !== TEACHER_VERIFY_PURPOSE || !decoded.challengeId || !decoded.userId) {
+      res.status(401).json({ error: 'Invalid verification challenge token.' });
+      return;
+    }
+
+    const record = await TeacherEmailVerification.findById(decoded.challengeId);
+    if (!record || record.used || String(record.userId) !== String(decoded.userId)) {
+      res.status(401).json({ error: 'Verification session is no longer valid. Please sign in again.' });
+      return;
+    }
+
+    if (record.expiresAt.getTime() < Date.now()) {
+      res.status(401).json({ error: 'Verification code has expired. Please request a new code.' });
+      return;
+    }
+
+    if (record.attempts >= MAX_VERIFICATION_ATTEMPTS) {
+      res.status(429).json({
+        error: 'Too many failed verification attempts. Please request a new code or sign in again.',
+      });
+      return;
+    }
+
+    const expectedHash = hashVerificationCode(String(record._id), code);
+    const matches = constantTimeEqualHex(record.codeHash, expectedHash);
+    if (!matches) {
+      record.attempts += 1;
+      await record.save();
+      const remaining = Math.max(0, MAX_VERIFICATION_ATTEMPTS - record.attempts);
+      res.status(401).json({
+        error:
+          remaining > 0
+            ? `Incorrect verification code. ${remaining} attempt(s) remaining.`
+            : 'Too many failed verification attempts. Please request a new code.',
+      });
+      return;
+    }
+
+    const consumed = await TeacherEmailVerification.findOneAndUpdate(
+      { _id: record._id, used: false },
+      { $set: { used: true } },
+      { new: true }
+    );
+    if (!consumed) {
+      res.status(401).json({ error: 'Verification code was already used. Please sign in again.' });
+      return;
+    }
+
+    const user = await User.findById(record.userId);
+    if (!user || !user.active || user.role !== 'teacher') {
+      res.status(403).json({ error: 'Account is disabled or no longer authorized.' });
+      return;
+    }
+
+    const settings = await getOrCreateSettings();
+    const token = signToken(user);
+
+    res.json({
+      token,
+      user: {
+        _id: user._id,
+        name: user.name,
+        username: user.username,
+        email: user.email,
+        role: user.role,
+        teacherRef: user.teacherRef,
+        studentRef: user.studentRef,
+        childrenRefs: user.childrenRefs || [],
+      },
+      settings,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Verification failed.';
+    res.status(500).json({ error: message });
+  }
+});
+
+router.post('/resend-teacher-code', requireDb, async (req, res) => {
+  try {
+    const challengeToken = asString(req.body?.challengeToken);
+    if (!challengeToken) {
+      res.status(400).json({ error: 'Verification session token is required.' });
+      return;
+    }
+
+    if (!isResendConfigured()) {
+      res.status(503).json({
+        error:
+          'Email verification service (Resend) is not configured on the server. Please set RESEND_API_KEY and RESEND_FROM_EMAIL.',
+      });
+      return;
+    }
+
+    let decoded: TeacherChallengePayload;
+    try {
+      decoded = jwt.verify(challengeToken, config.jwtSecret) as TeacherChallengePayload;
+    } catch {
+      res.status(401).json({ error: 'Verification session expired. Please sign in again.' });
+      return;
+    }
+
+    if (decoded.purpose !== TEACHER_VERIFY_PURPOSE || !decoded.challengeId || !decoded.userId) {
+      res.status(401).json({ error: 'Invalid verification challenge token.' });
+      return;
+    }
+
+    const record = await TeacherEmailVerification.findById(decoded.challengeId);
+    if (!record || record.used || String(record.userId) !== String(decoded.userId)) {
+      res.status(401).json({ error: 'Verification session is no longer active. Please sign in again.' });
+      return;
+    }
+
+    const elapsed = Date.now() - record.lastSentAt.getTime();
+    if (elapsed < RESEND_COOLDOWN_MS) {
+      const waitSeconds = Math.ceil((RESEND_COOLDOWN_MS - elapsed) / 1000);
+      res.status(429).json({
+        error: `Please wait ${waitSeconds} seconds before requesting another code.`,
+        retryAfterSeconds: waitSeconds,
+      });
+      return;
+    }
+
+    const user = await User.findById(record.userId);
+    if (!user || !user.active || user.role !== 'teacher') {
+      res.status(403).json({ error: 'Account is disabled or no longer authorized.' });
+      return;
+    }
+
+    const settings = await getOrCreateSettings();
+    const newCode = String(crypto.randomInt(100000, 1000000));
+    record.codeHash = hashVerificationCode(String(record._id), newCode);
+    record.attempts = 0;
+    record.lastSentAt = new Date();
+    record.expiresAt = new Date(Date.now() + VERIFICATION_TTL_SECONDS * 1000);
+    await record.save();
+
+    await sendTeacherVerificationEmail({
+      toEmail: record.email,
+      teacherName: user.name,
+      schoolName: settings.schoolName || 'Dugsiga SMS',
+      code: newCode,
+      expiresMinutes: Math.round(VERIFICATION_TTL_SECONDS / 60),
+    });
+
+    res.json({
+      ok: true,
+      maskedEmail: maskEmailAddress(record.email),
+      expiresInSeconds: VERIFICATION_TTL_SECONDS,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to resend verification code.';
     res.status(500).json({ error: message });
   }
 });

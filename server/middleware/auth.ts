@@ -12,6 +12,7 @@ export interface AuthRequest extends Request {
 interface JwtPayload {
   userId: string;
   role: UserRole;
+  purpose?: string;
 }
 
 export function signToken(user: IUser): string {
@@ -41,6 +42,10 @@ export async function authenticateJWT(
 
   try {
     const decoded = jwt.verify(token, config.jwtSecret) as JwtPayload;
+    if (decoded.purpose) {
+      res.status(401).json({ error: 'Invalid session token.' });
+      return;
+    }
     const user = await User.findById(decoded.userId).select('-passwordHash');
     if (!user || !user.active) {
       res.status(401).json({ error: 'Account is disabled or no longer exists.' });
