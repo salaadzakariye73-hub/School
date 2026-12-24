@@ -28,6 +28,7 @@
     "html5-qrcode": "^2.3.8",
     "jsonwebtoken": "^9.0.3",
     "lucide-react": "^0.546.0",
+    "mermaid": "^13.0.0",
     "mongoose": "^9.13.1",
     "motion": "^12.23.24",
     "multer": "^2.5.0",

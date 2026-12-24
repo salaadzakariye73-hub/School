@@ -21,6 +21,7 @@ import {
   Moon,
   Globe,
   Search,
+  Network,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -42,6 +43,7 @@ export type NavTabId =
   | 'academicYears'
   | 'reports'
   | 'settings'
+  | 'architecture'
   | 'profile'
   | 'myProfile'
   | 'myAttendance'
@@ -87,6 +89,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'academicYears', group: 'operations', labelKey: 'navAcademicYears', icon: CalendarRange, roles: ['admin'] },
   { id: 'reports', group: 'operations', labelKey: 'navReports', icon: Printer, roles: ['admin', 'teacher', 'accountant'] },
   { id: 'settings', group: 'operations', labelKey: 'navSettings', icon: Settings, roles: ['admin'] },
+  { id: 'architecture', group: 'operations', labelKey: 'navArchitecture', icon: Network, roles: ['admin'] },
 
   // Student-only navigation
   { id: 'myProfile', group: 'portal', labelKey: 'navMyProfile', icon: GraduationCap, roles: ['student'] },
