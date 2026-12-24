@@ -20,7 +20,6 @@ import { StudentPortalPage } from './pages/StudentPortalPage';
 import { ParentPortalPage } from './pages/ParentPortalPage';
 import { AccountProfilePage } from './pages/AccountProfilePage';
 import { StudentCheckinPage } from './pages/StudentCheckinPage';
-import { UmlWorkspacePage } from './pages/UmlWorkspacePage';
 
 function readCheckinParam(): string | null {
   try {
@@ -121,7 +120,6 @@ function MainApp() {
       {activeTab === 'academicYears' && user.role === 'admin' && <AcademicYearsPage />}
       {activeTab === 'reports' && <ReportsPage />}
       {activeTab === 'settings' && user.role === 'admin' && <SettingsUsersPage />}
-      {activeTab === 'architecture' && user.role === 'admin' && <UmlWorkspacePage />}
       {activeTab === 'profile' && <AccountProfilePage />}
     </AppShell>
   );
